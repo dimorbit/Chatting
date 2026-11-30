@@ -27,7 +27,7 @@ public class ChattingMixinPlugin implements IMixinConfigPlugin {
         //mixins.add("TextShadowMixin");
         //? if = 1.8.9 {
         /*mixins.add("MinecraftMixin");
-        mixins.add("ScreenMixin");
+        mixins.add("LocalClientPlayerEntityMixin");
         *///?}
         //? if > 1.8.9 {
         mixins.add("MainMixin");

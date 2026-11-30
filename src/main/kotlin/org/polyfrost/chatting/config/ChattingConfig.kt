@@ -102,14 +102,14 @@ object ChattingConfig : Config(
     @Dropdown(
         title = "Mention Sound", category = "General",
         options = ["Experience Orb", "Level Up", "Arrow Hit", "Click", "Pling", "None"],
-        description = "Sound played for a mention. Choose None to disable the ping sound."
+        description = "Sound played for a mention, or None to silence it when Custom Sound ID is empty."
     )
     var chatPingSound = "Experience Orb"
 
     @Text(
         title = "Custom Sound ID", category = "General",
         placeholder = "e.g. note.pling or minecraft:block.note_block.pling",
-        description = "Any registered sound ID, including resource-pack sounds. Overrides Mention Sound when non-empty."
+        description = "Any registered sound ID, including resource-pack sounds. Overrides Mention Sound when non-empty; falls back to the preset or default sound if unregistered."
     )
     var chatPingSoundCustom = ""
 
@@ -127,7 +127,7 @@ object ChattingConfig : Config(
 
     @Slider(
         title = "Ping Volume", category = "General",
-        description = "Volume of the mention ping sound, as a percentage of the Master volume.",
+        description = "Volume of the mention ping sound (scaled by Minecraft's sound volume settings).",
         min = 0f, max = 100f, step = 1f
     )
     var chatPingVolume = 25f

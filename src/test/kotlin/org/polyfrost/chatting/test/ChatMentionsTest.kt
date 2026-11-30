@@ -4,11 +4,13 @@ import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.polyfrost.chatting.chat.ChatMentions
+import org.polyfrost.chatting.chat.ChatMentions.MessageSource
 
 class ChatMentionsTest {
 
     @BeforeEach
     fun reset() {
+        ChatMentions.syncConnection(null)
         ChatMentions.resetSession()
     }
 
@@ -31,25 +33,78 @@ class ChatMentionsTest {
     }
 
     @Test
-    fun `suppresses join lines and our own echo`() {
+    fun `suppresses join notices without muting player chat`() {
         Assertions.assertFalse(ChatMentions.shouldPing("Steve has joined the game", "Steve", false))
-        Assertions.assertFalse(ChatMentions.shouldPing("Steve joined the lobby!", "Steve", false))
-        Assertions.assertFalse(ChatMentions.shouldPing("Steve spooked into the lobby!", "Steve", false))
+        Assertions.assertFalse(ChatMentions.shouldPing("[MVP+] Steve joined the lobby!", "Steve", false))
+        Assertions.assertFalse(ChatMentions.shouldPing(">>> [MVP++] Steve spooked into the lobby! <<<", "Steve", false))
         Assertions.assertTrue(ChatMentions.shouldPing("Steve was slain by Alex", "Steve", false))
         Assertions.assertTrue(ChatMentions.shouldPing("Steve has joined the game", "Steve", false, true))
 
-        ChatMentions.onOutgoing("hello there")
-        Assertions.assertTrue(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hello there"))
-        Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hello there"))
-
-        // Empty outgoing strings do not clobber a recorded message.
-        ChatMentions.onOutgoing("second message")
-        ChatMentions.onOutgoing("")
-        Assertions.assertTrue(ChatMentions.consumeEcho("Steve: second message"))
+        // Player chat mentioning join wording still pings the target player.
+        Assertions.assertTrue(
+            ChatMentions.shouldPing("Alex: Steve has joined our party every week", "Steve", false)
+        )
+        Assertions.assertTrue(
+            ChatMentions.shouldPing("<Alex> Steve has joined", "Steve", false)
+        )
+        Assertions.assertTrue(
+            ChatMentions.shouldPing("Steve has joined the game", "Steve", "", false, false, MessageSource.PLAYER)
+        )
     }
 
     @Test
-    fun `resolves presets for legacy and modern versions`() {
+    fun `suppresses only local player echoes with expiry and chat commands`() {
+        val t0 = 1_000L
+        ChatMentions.onOutgoing("hi", t0)
+
+        // Another player's message containing the same text must not be suppressed or consume our echo.
+        Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bAlex§f: hi Steve", "Steve", "", t0 + 100L))
+        Assertions.assertTrue(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hi", "Steve", "", t0 + 200L))
+        Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hi", "Steve", "", t0 + 300L))
+
+        // Expired pending echoes do not suppress later messages.
+        ChatMentions.onOutgoing("old message", t0)
+        Assertions.assertFalse(ChatMentions.consumeEcho("Steve: old message", "Steve", "", t0 + 10_000L))
+
+        // Built-in chat tab commands extract the message payload while non-chat commands are ignored.
+        ChatMentions.onOutgoing("/pc hello party", t0)
+        ChatMentions.onOutgoing("/gc hello guild", t0 + 10L)
+        ChatMentions.onOutgoing("/hub", t0 + 20L)
+        Assertions.assertTrue(ChatMentions.consumeEcho("Party > [MVP+] Steve: hello party", "Steve", "", t0 + 50L))
+        Assertions.assertTrue(ChatMentions.consumeEcho("Guild > [MVP+] Steve [GM]: hello guild", "Steve", "", t0 + 60L))
+        Assertions.assertFalse(ChatMentions.consumeEcho("Steve: /hub", "Steve", "", t0 + 70L))
+
+        // Whisper commands suppress only outgoing "To ..." echoes, not incoming "From ..." mentions.
+        ChatMentions.onOutgoing("/r hey Steve", t0)
+        Assertions.assertFalse(ChatMentions.consumeEcho("From [VIP] Alex: hey Steve", "Steve", "", t0 + 50L))
+        Assertions.assertTrue(ChatMentions.consumeEcho("To [VIP] Alex: hey Steve", "Steve", "", t0 + 60L))
+
+        // Nicked echoes match the tracked nick in the sender prefix.
+        ChatMentions.onOutgoing("nicked hello", t0)
+        Assertions.assertTrue(ChatMentions.consumeEcho("[VIP] Disguise99: nicked hello", "Steve", "Disguise99", t0 + 50L))
+    }
+
+    @Test
+    fun `preserves sends on a new connection and resets across connections`() {
+        val conn1 = Any()
+        val conn2 = Any()
+
+        ChatMentions.syncConnection(conn1)
+        ChatMentions.updateNick("You are now nicked as FirstNick!")
+        ChatMentions.onOutgoing("first hi", 1_000L)
+
+        // Switching to a new connection before sending clears old state and preserves the new send.
+        ChatMentions.syncConnection(conn2)
+        Assertions.assertEquals("", ChatMentions.getNick())
+        ChatMentions.onOutgoing("second hi", 2_000L)
+
+        // Receiving on the same new connection keeps the pending echo intact.
+        ChatMentions.syncConnection(conn2)
+        Assertions.assertTrue(ChatMentions.consumeEcho("Steve: second hi", "Steve", "", 2_100L))
+    }
+
+    @Test
+    fun `resolves presets and legacy sound ids`() {
         Assertions.assertEquals("random.orb", ChatMentions.resolveSound("Experience Orb", "", true))
         Assertions.assertEquals("random.levelup", ChatMentions.resolveSound("Level Up", "", true))
         Assertions.assertEquals("random.successful_hit", ChatMentions.resolveSound("Arrow Hit", "", true))
@@ -64,11 +119,19 @@ class ChatMentionsTest {
         Assertions.assertEquals("minecraft:block.note_block.pling", ChatMentions.resolveSound("Pling", "", false))
         Assertions.assertEquals("none", ChatMentions.resolveSound("None", "", false))
 
-        // Legacy 1.8.9 sound IDs stored in older configs remain supported.
+        // Older config values using 1.8.9 sound IDs remain supported.
         Assertions.assertEquals("random.orb", ChatMentions.resolveSound("random.orb", "", true))
         Assertions.assertEquals("minecraft:entity.experience_orb.pickup", ChatMentions.resolveSound("random.orb", "", false))
         Assertions.assertEquals("mypack:ping", ChatMentions.resolveSound("Experience Orb", "  mypack:ping  ", true))
         Assertions.assertEquals("none", ChatMentions.resolveSound("Experience Orb", "none", false))
+
+        // Legacy sound ID splitting preserves 1-character namespaces and rejects malformed IDs.
+        Assertions.assertArrayEquals(arrayOf("a", "ping"), ChatMentions.splitLegacySoundId("a:ping"))
+        Assertions.assertArrayEquals(arrayOf("minecraft", "random.orb"), ChatMentions.splitLegacySoundId("random.orb"))
+        Assertions.assertNull(ChatMentions.splitLegacySoundId(":ping"))
+        Assertions.assertNull(ChatMentions.splitLegacySoundId("pack:"))
+        Assertions.assertNull(ChatMentions.splitLegacySoundId("a:b:c"))
+        Assertions.assertNull(ChatMentions.splitLegacySoundId("bad sound"))
     }
 
     @Test
@@ -106,22 +169,26 @@ class ChatMentionsTest {
     }
 
     @Test
-    fun `matches and resets the current hypixel nick`() {
+    fun `matches hypixel nick and ignores player chat spoofing`() {
         ChatMentions.updateNick("You are now nicked as Steve123!")
         Assertions.assertEquals("Steve123", ChatMentions.getNick())
-        Assertions.assertTrue(ChatMentions.shouldPing("Steve123 was slain", "Steve", "Steve123", false, false))
+        Assertions.assertTrue(ChatMentions.shouldPing("Steve123 was slain", "Alex", ChatMentions.getNick(), false, false))
 
-        ChatMentions.updateNick("you will be nicked as [MVP+] Alex_1.")
-        Assertions.assertEquals("Alex_1", ChatMentions.getNick())
+        // Player chat cannot replace or reset the tracked nick.
+        ChatMentions.updateNick("Bob: You are now nicked as FakeNick!")
+        Assertions.assertEquals("Steve123", ChatMentions.getNick())
+        ChatMentions.updateNick("Bob: Your nick has been reset!")
+        Assertions.assertEquals("Steve123", ChatMentions.getNick())
+        ChatMentions.updateNick("<Bob> you will be nicked as FakeNick.")
+        Assertions.assertEquals("Steve123", ChatMentions.getNick())
+        ChatMentions.updateNick("You are now nicked as FakeNick!", MessageSource.PLAYER)
+        Assertions.assertEquals("Steve123", ChatMentions.getNick())
+
+        ChatMentions.updateNick("When you join a game, you will be nicked as [MVP+] Disguise_1.")
+        Assertions.assertEquals("Disguise_1", ChatMentions.getNick())
 
         ChatMentions.updateNick("Your nick has been reset!")
         Assertions.assertEquals("", ChatMentions.getNick())
-
-        ChatMentions.updateNick("You are now nicked as TempNick!")
-        ChatMentions.onOutgoing("echo me")
-        ChatMentions.resetSession()
-        Assertions.assertEquals("", ChatMentions.getNick())
-        Assertions.assertFalse(ChatMentions.consumeEcho("TempNick: echo me"))
     }
 
     @Test

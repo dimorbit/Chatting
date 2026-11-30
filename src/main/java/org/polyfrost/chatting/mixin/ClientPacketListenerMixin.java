@@ -12,7 +12,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class ClientPacketListenerMixin {
     @Inject(method = "sendChat", at = @At("HEAD"))
     private void chatting$recordOutgoingChat(String message, CallbackInfo ci) {
-        ChatMentions.onOutgoing(message);
+        ChatMentions.recordOutgoing(message);
+    }
+
+    @Inject(method = "sendCommand", at = @At("HEAD"))
+    private void chatting$recordOutgoingCommand(String command, CallbackInfo ci) {
+        if (command != null && !command.isEmpty()) {
+            ChatMentions.recordOutgoing("/" + command);
+        }
     }
 }
 //?}

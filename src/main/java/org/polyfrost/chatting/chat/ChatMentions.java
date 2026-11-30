@@ -7,6 +7,9 @@ import org.apache.logging.log4j.Logger;
 import org.polyfrost.chatting.config.ChattingConfig;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -31,26 +34,54 @@ import net.minecraft.resources.Identifier;
 
 public final class ChatMentions {
 
+    public enum MessageSource {
+        UNKNOWN,
+        PLAYER,
+        SERVER_SYSTEM
+    }
+
+    private static final class PendingEcho {
+        final String text;
+        final boolean whisper;
+        final long timestampMs;
+
+        PendingEcho(String text, boolean whisper, long timestampMs) {
+            this.text = text;
+            this.whisper = whisper;
+            this.timestampMs = timestampMs;
+        }
+    }
+
     private static final Logger LOGGER = LogManager.getLogger("Chatting");
 
     public static final String DEFAULT_LEGACY_SOUND = "random.orb";
     public static final String DEFAULT_MODERN_SOUND = "minecraft:entity.experience_orb.pickup";
 
-    // Join phrases: case-sensitive literals checked after the name match.
+    static final long ECHO_TTL_MS = 5_000L;
+    private static final int MAX_PENDING_ECHOES = 8;
+
+    // Join phrases: case-sensitive literals checked on non-chat notices after the name match.
     private static final String[] JOIN_LINES = {
         "spooked into the lobby!", "joined the lobby!", "has joined"
     };
 
     // Classic §[0-9A-FK-OR] color codes removed before matching.
     private static final Pattern STRIP_COLOR = Pattern.compile("(?i)§[0-9A-FK-OR]");
+    private static final Pattern VANILLA_CHAT_PREFIX = Pattern.compile("^<[^>]+>\\s");
 
     private static final Pattern NICK_SET =
-        Pattern.compile("You are now nicked as ([A-Za-z0-9_]{3,16})!");
+        Pattern.compile("^You are now nicked as ([A-Za-z0-9_]{3,16})!$");
     private static final Pattern NICK_WILL =
-        Pattern.compile("you will be nicked as (?:\\[[^\\]]+\\]\\s*)?([A-Za-z0-9_]{3,16})\\.");
+        Pattern.compile("^(?:.*\\b)?[Yy]ou will be nicked as (?:\\[[^\\]]+\\]\\s*)?([A-Za-z0-9_]{3,16})\\.$");
 
-    // One-shot sent message text for own-echo suppression.
-    private static String pendingSent;
+    private static final Pattern CHANNEL_CHAT_CMD =
+        Pattern.compile("^/(?:ac|achat|pc|pchat|gc|gchat|oc|ochat|shout)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REPLY_CMD =
+        Pattern.compile("^/(?:r|reply)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WHISPER_CMD =
+        Pattern.compile("^/(?:msg|w|tell|t)\\s+\\S+\\s+(.+)$", Pattern.CASE_INSENSITIVE);
+
+    private static final Deque<PendingEcho> PENDING_ECHOES = new ArrayDeque<>();
     private static String nick = "";
     private static WeakReference<Object> lastConnection = new WeakReference<>(null);
     private static String lastWarnedSound;
@@ -60,39 +91,129 @@ public final class ChatMentions {
 
     public static void resetSession() {
         nick = "";
-        pendingSent = null;
+        PENDING_ECHOES.clear();
     }
 
-    public static void updateNick(String text) {
-        String plain = stripColor(text);
+    public static void syncConnection(Object connection) {
+        if (connection != lastConnection.get()) {
+            resetSession();
+            lastConnection = new WeakReference<>(connection);
+        }
+    }
+
+    public static boolean isLikelyPlayerChat(String plain) {
+        return plain.contains(": ") || VANILLA_CHAT_PREFIX.matcher(plain).find();
+    }
+
+    public static void updateNick(String text, MessageSource source) {
+        if (source == MessageSource.PLAYER) return;
+        String plain = stripColor(text).trim();
+        if (plain.isEmpty() || isLikelyPlayerChat(plain)) return;
         Matcher matcher = NICK_SET.matcher(plain);
-        if (matcher.find()) {
+        if (matcher.matches()) {
             nick = matcher.group(1);
             return;
         }
         matcher = NICK_WILL.matcher(plain);
-        if (matcher.find()) {
+        if (matcher.matches()) {
             nick = matcher.group(1);
             return;
         }
-        if (plain.contains("Your nick has been reset!")) nick = "";
+        if ("Your nick has been reset!".equals(plain)) nick = "";
+    }
+
+    public static void updateNick(String text) {
+        updateNick(text, MessageSource.UNKNOWN);
     }
 
     public static String getNick() {
         return nick;
     }
 
-    public static void onOutgoing(String message) {
-        if (message == null || message.isEmpty()) return;
-        pendingSent = message;
+    public static void onOutgoing(String message, long nowMs) {
+        if (message == null) return;
+        String trimmed = message.trim();
+        if (trimmed.isEmpty()) return;
+
+        String payload;
+        boolean whisper = false;
+        if (trimmed.startsWith("/")) {
+            Matcher channel = CHANNEL_CHAT_CMD.matcher(trimmed);
+            if (channel.matches()) {
+                payload = channel.group(1).trim();
+            } else {
+                Matcher reply = REPLY_CMD.matcher(trimmed);
+                if (reply.matches()) {
+                    payload = reply.group(1).trim();
+                    whisper = true;
+                } else {
+                    Matcher whisperMatcher = WHISPER_CMD.matcher(trimmed);
+                    if (whisperMatcher.matches()) {
+                        payload = whisperMatcher.group(1).trim();
+                        whisper = true;
+                    } else {
+                        return;
+                    }
+                }
+            }
+            if (payload.isEmpty()) return;
+        } else {
+            payload = trimmed;
+        }
+
+        pruneExpiredEchoes(nowMs);
+        while (PENDING_ECHOES.size() >= MAX_PENDING_ECHOES) {
+            PENDING_ECHOES.removeFirst();
+        }
+        PENDING_ECHOES.addLast(new PendingEcho(payload, whisper, nowMs));
     }
 
-    public static boolean consumeEcho(String text) {
-        String pending = pendingSent;
-        if (pending == null || pending.isEmpty()) return false;
-        if (!stripColor(text).contains(pending)) return false;
-        pendingSent = null;
-        return true;
+    public static void onOutgoing(String message) {
+        onOutgoing(message, System.currentTimeMillis());
+    }
+
+    public static void recordOutgoing(String message) {
+        Minecraft mc = Minecraft.getInstance();
+        syncConnection(mc.getConnection());
+        if (!ChattingConfig.INSTANCE.getPlaySoundOnMention()) return;
+        onOutgoing(message, System.currentTimeMillis());
+    }
+
+    public static boolean consumeEcho(String text, String name, String currentNick, long nowMs) {
+        pruneExpiredEchoes(nowMs);
+        if (PENDING_ECHOES.isEmpty()) return false;
+
+        String plain = stripColor(text);
+        Iterator<PendingEcho> it = PENDING_ECHOES.iterator();
+        while (it.hasNext()) {
+            PendingEcho entry = it.next();
+            int idx = plain.lastIndexOf(entry.text);
+            if (idx < 0) continue;
+            if (!isLocalSenderPrefix(plain.substring(0, idx), name, currentNick, entry.whisper)) {
+                continue;
+            }
+            it.remove();
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean consumeEcho(String text, String name, String currentNick) {
+        return consumeEcho(text, name, currentNick, System.currentTimeMillis());
+    }
+
+    private static boolean isLocalSenderPrefix(String prefix, String name, String currentNick, boolean whisper) {
+        if (whisper && (prefix.startsWith("To ") || prefix.startsWith("You whisper to "))) {
+            return true;
+        }
+        return mentions(prefix, name, true)
+            || (currentNick != null && !currentNick.isEmpty() && mentions(prefix, currentNick, true));
+    }
+
+    private static void pruneExpiredEchoes(long nowMs) {
+        while (!PENDING_ECHOES.isEmpty() && nowMs - PENDING_ECHOES.peekFirst().timestampMs > ECHO_TTL_MS) {
+            PENDING_ECHOES.removeFirst();
+        }
     }
 
     public static String stripColor(String text) {
@@ -109,7 +230,7 @@ public final class ChatMentions {
         switch (key) {
             case "experience orb":
             case "random.orb":
-                return legacy ? "random.orb" : "minecraft:entity.experience_orb.pickup";
+                return defaultSound(legacy);
             case "level up":
             case "random.levelup":
                 return legacy ? "random.levelup" : "minecraft:entity.player.levelup";
@@ -137,10 +258,6 @@ public final class ChatMentions {
             }
         }
         return resolvePreset(preset, legacy);
-    }
-
-    public static String resolveSound(String preset, String custom) {
-        return resolveSound(preset, custom, isLegacy());
     }
 
     public static String resolvePlayableSound(
@@ -177,62 +294,74 @@ public final class ChatMentions {
         return Pattern.compile("(^|\\W)" + Pattern.quote(name) + "(\\W|$)").matcher(plain).find();
     }
 
-    public static boolean mentions(String text, String name) {
-        return mentions(text, name, false);
-    }
-
-    public static boolean isJoinLine(String text) {
+    public static boolean isJoinLine(String text, MessageSource source) {
+        if (source == MessageSource.PLAYER) return false;
         String plain = stripColor(text);
+        if (isLikelyPlayerChat(plain)) return false;
         for (String line : JOIN_LINES) {
             if (plain.contains(line)) return true;
         }
         return false;
     }
 
-    public static boolean shouldPing(String text, String name, String nick, boolean exactMatch, boolean pingJoins) {
+    public static boolean isJoinLine(String text) {
+        return isJoinLine(text, MessageSource.UNKNOWN);
+    }
+
+    public static boolean shouldPing(
+        String text,
+        String name,
+        String currentNick,
+        boolean exactMatch,
+        boolean pingJoins,
+        MessageSource source
+    ) {
         boolean matched = mentions(text, name, exactMatch)
-            || (nick != null && !nick.isEmpty() && mentions(text, nick, exactMatch));
-        return matched && (pingJoins || !isJoinLine(text));
+            || (currentNick != null && !currentNick.isEmpty() && mentions(text, currentNick, exactMatch));
+        return matched && (pingJoins || !isJoinLine(text, source));
+    }
+
+    public static boolean shouldPing(String text, String name, String currentNick, boolean exactMatch, boolean pingJoins) {
+        return shouldPing(text, name, currentNick, exactMatch, pingJoins, MessageSource.UNKNOWN);
     }
 
     public static boolean shouldPing(String text, String name, boolean exactMatch, boolean pingJoins) {
-        return shouldPing(text, name, "", exactMatch, pingJoins);
+        return shouldPing(text, name, "", exactMatch, pingJoins, MessageSource.UNKNOWN);
     }
 
     public static boolean shouldPing(String text, String name, boolean exactMatch) {
         return shouldPing(text, name, exactMatch, false);
     }
 
-    public static void onMessage(Component component) {
+    public static void onMessage(Component component, MessageSource source) {
         Minecraft mc = Minecraft.getInstance();
-        Object connection = mc.getConnection();
-        if (connection != lastConnection.get()) {
-            resetSession();
-            lastConnection = new WeakReference<>(connection);
-        }
+        syncConnection(mc.getConnection());
 
         var player = mc.player;
         if (player == null) return;
 
         String text = component.getString();
         if (ChattingConfig.INSTANCE.isHypixel()) {
-            updateNick(text);
+            updateNick(text, source);
         }
 
         if (!ChattingConfig.INSTANCE.getPlaySoundOnMention()) {
-            pendingSent = null;
+            PENDING_ECHOES.clear();
             return;
         }
-        if (consumeEcho(text)) return;
 
         //? if >=1.21.10 {
         String name = player.getGameProfile().name();
         //?} else {
         /*String name = player.getGameProfile().getName();
         *///?}
-        if (!shouldPing(text, name, getNick(),
+        String currentNick = getNick();
+        if (consumeEcho(text, name, currentNick)) return;
+
+        if (!shouldPing(text, name, currentNick,
             ChattingConfig.INSTANCE.getChatPingExactMatch(),
-            ChattingConfig.INSTANCE.getChatPingJoins())) return;
+            ChattingConfig.INSTANCE.getChatPingJoins(),
+            source)) return;
 
         float volume = ChattingConfig.INSTANCE.getChatPingVolume() / 100f;
         if (volume <= 0f) return;
@@ -246,6 +375,25 @@ public final class ChatMentions {
         );
         if (sound == null) return;
         playSound(mc, sound, volume);
+    }
+
+    public static void onMessage(Component component) {
+        onMessage(component, MessageSource.UNKNOWN);
+    }
+
+    public static String[] splitLegacySoundId(String soundId) {
+        if (soundId == null || soundId.isEmpty()) return null;
+        for (int i = 0; i < soundId.length(); i++) {
+            if (Character.isWhitespace(soundId.charAt(i))) return null;
+        }
+        int colon = soundId.indexOf(':');
+        if (colon < 0) {
+            return new String[] {"minecraft", soundId};
+        }
+        if (colon == 0 || colon == soundId.length() - 1 || soundId.indexOf(':', colon + 1) >= 0) {
+            return null;
+        }
+        return new String[] {soundId.substring(0, colon), soundId.substring(colon + 1)};
     }
 
     private static void warnInvalidSound(String invalidSound) {
@@ -296,16 +444,8 @@ public final class ChatMentions {
     }
     *///?} else {
     /*private static Identifier parseLegacySoundId(String soundId) {
-        if (soundId == null || soundId.isEmpty()) return null;
-        int colon = soundId.indexOf(':');
-        if (colon >= 0) {
-            if (soundId.indexOf(':', colon + 1) >= 0) return null;
-            if (colon == soundId.length() - 1) return null;
-        }
-        for (int i = 0; i < soundId.length(); i++) {
-            if (Character.isWhitespace(soundId.charAt(i))) return null;
-        }
-        return new Identifier(soundId);
+        String[] parts = splitLegacySoundId(soundId);
+        return parts == null ? null : new Identifier(parts[0], parts[1]);
     }
 
     private static boolean isSoundRegistered(Minecraft mc, String soundId) {

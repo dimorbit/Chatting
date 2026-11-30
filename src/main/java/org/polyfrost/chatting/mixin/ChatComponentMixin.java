@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 //? if >=26 {
 import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.multiplayer.chat.GuiMessageSource;
 //?} else {
 /*//~ if =1.8.9 'net.minecraft.client.GuiMessage' -> 'net.minecraft.client.gui.ChatMessage'
 import net.minecraft.client.GuiMessage;
@@ -217,7 +218,21 @@ public class ChatComponentMixin implements ChatComponentHook {
 
     @Inject(method = "addMessageToDisplayQueue", at = @At("HEAD"), cancellable = true)
     private void chatting$detectHead(GuiMessage guiMessage, CallbackInfo ci) {
-        if (!chatting$refreshing) ChatMentions.onMessage((Component) guiMessage.content());
+        if (!chatting$refreshing) {
+            //? if >=26 {
+            if (guiMessage.source() != GuiMessageSource.SYSTEM_CLIENT) {
+                ChatMentions.MessageSource source = guiMessage.source() == GuiMessageSource.PLAYER
+                    ? ChatMentions.MessageSource.PLAYER
+                    : ChatMentions.MessageSource.SERVER_SYSTEM;
+                ChatMentions.onMessage((Component) guiMessage.content(), source);
+            }
+            //?} else {
+            /*ChatMentions.MessageSource source = guiMessage.signature() != null
+                ? ChatMentions.MessageSource.PLAYER
+                : ChatMentions.MessageSource.UNKNOWN;
+            ChatMentions.onMessage((Component) guiMessage.content(), source);
+            *///?}
+        }
         if (ChatTabs.INSTANCE.shouldFilter() && !ChatTabs.INSTANCE.shouldRender((Component) guiMessage.content())) {
             ci.cancel();
             return;
