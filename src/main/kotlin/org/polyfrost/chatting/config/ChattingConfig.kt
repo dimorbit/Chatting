@@ -2,6 +2,7 @@ package org.polyfrost.chatting.config
 
 import org.polyfrost.compose.render.PolyColor
 import org.polyfrost.oneconfig.api.config.v1.Config
+import org.polyfrost.oneconfig.api.config.v1.Property
 import org.polyfrost.oneconfig.api.config.v1.annotations.*
 import net.minecraft.client.Minecraft
 import org.polyfrost.oneconfig.api.ui.v1.keybind.KeybindHelper
@@ -471,7 +472,9 @@ object ChattingConfig : Config(
         addDependency("unfocusedChatHeight", "customChatHeight")
         addDependency("chatPingSound", "playSoundOnMention")
         addDependency("chatPingSoundCustom", "playSoundOnMention")
-        hideIf("chatPingSoundCustom") { chatPingSound != "Custom" }
+        addDependency("chatPingSoundCustom", "Mention Sound") {
+            if (chatPingSound == "Custom") Property.Display.SHOWN else Property.Display.DISABLED
+        }
         addDependency("chatPingExactMatch", "playSoundOnMention")
         addDependency("chatPingJoins", "playSoundOnMention")
         addDependency("chatPingVolume", "playSoundOnMention")
