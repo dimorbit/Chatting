@@ -179,17 +179,40 @@ public final class ChatMentions {
         onOutgoing(message, System.currentTimeMillis());
     }
 
+    public static String[] splitChatSenderAndBody(String plain) {
+        if (plain == null || plain.isEmpty()) return null;
+        int colon = plain.indexOf(": ");
+        int angleOpen = plain.indexOf('<');
+        int angleClose = angleOpen >= 0 ? plain.indexOf("> ", angleOpen + 1) : -1;
+        boolean anglePrefix = angleClose > angleOpen + 1 && (colon < 0 || angleOpen < colon);
+        if (anglePrefix) {
+            return new String[] {plain.substring(angleOpen + 1, angleClose), plain.substring(angleClose + 2)};
+        }
+        if (colon > 0) {
+            return new String[] {plain.substring(0, colon), plain.substring(colon + 2)};
+        }
+        int guillemet = plain.indexOf(" » ");
+        if (guillemet > 0) {
+            return new String[] {plain.substring(0, guillemet), plain.substring(guillemet + 3)};
+        }
+        return null;
+    }
+
     public static boolean consumeEcho(String text, String name, String currentNick, long nowMs) {
         pruneExpiredEchoes(nowMs);
         if (PENDING_ECHOES.isEmpty()) return false;
 
         String plain = stripColor(text);
+        String[] parts = splitChatSenderAndBody(plain);
+        if (parts == null) return false;
+        String sender = parts[0];
+        String body = parts[1].trim();
+
         Iterator<PendingEcho> it = PENDING_ECHOES.iterator();
         while (it.hasNext()) {
             PendingEcho entry = it.next();
-            int idx = plain.lastIndexOf(entry.text);
-            if (idx < 0) continue;
-            if (!isLocalSenderPrefix(plain.substring(0, idx), name, currentNick, entry.whisper)) {
+            if (!body.equals(entry.text)) continue;
+            if (!isLocalSenderPrefix(sender, name, currentNick, entry.whisper)) {
                 continue;
             }
             it.remove();

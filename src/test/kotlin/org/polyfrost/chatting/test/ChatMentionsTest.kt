@@ -57,10 +57,19 @@ class ChatMentionsTest {
         val t0 = 1_000L
         ChatMentions.onOutgoing("hi", t0)
 
-        // Another player's message containing the same text must not be suppressed or consume our echo.
+        // Another player's message containing the same text in either word order must not be suppressed or consume our echo.
         Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bAlex§f: hi Steve", "Steve", "", t0 + 100L))
+        Assertions.assertFalse(ChatMentions.consumeEcho("<Alex> Steve hi", "Steve", "", t0 + 120L))
+        Assertions.assertFalse(ChatMentions.consumeEcho("[MVP+] Alex: Steve hi", "Steve", "", t0 + 140L))
+        Assertions.assertFalse(ChatMentions.consumeEcho("Alex: <Steve> hi", "Steve", "", t0 + 160L))
         Assertions.assertTrue(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hi", "Steve", "", t0 + 200L))
         Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hi", "Steve", "", t0 + 300L))
+
+        // Overlapping queued payloads match the exact message body rather than a shorter prefix.
+        ChatMentions.onOutgoing("hi", t0)
+        ChatMentions.onOutgoing("hi there", t0 + 10L)
+        Assertions.assertTrue(ChatMentions.consumeEcho("[MVP+] Steve: hi there", "Steve", "", t0 + 50L))
+        Assertions.assertTrue(ChatMentions.consumeEcho("<Steve> hi", "Steve", "", t0 + 60L))
 
         // Expired pending echoes do not suppress later messages.
         ChatMentions.onOutgoing("old message", t0)
