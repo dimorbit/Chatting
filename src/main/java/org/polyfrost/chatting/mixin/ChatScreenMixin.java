@@ -16,6 +16,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.polyfrost.chatting.chat.ChatButtons;
 import org.polyfrost.chatting.chat.ChatHover;
+import org.polyfrost.chatting.chat.ChatMentions;
 import org.polyfrost.chatting.chat.ChatScreenshot;
 import org.polyfrost.chatting.chat.ChatSearch;
 import org.polyfrost.chatting.chat.ChatShortcuts;
@@ -241,7 +242,9 @@ public abstract class ChatScreenMixin extends Screen {
     /*@ModifyArg(method = "keyPressed", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/ChatScreen;sendChatMessage(Ljava/lang/String;)V"), index = 0)
     *///?}
     private String chatting$applyShortcuts(String message) {
-        return ChatTabs.INSTANCE.applyPrefix(ChatShortcuts.INSTANCE.handleSentCommand(message));
+        String result = ChatTabs.INSTANCE.applyPrefix(ChatShortcuts.INSTANCE.handleSentCommand(message));
+        ChatMentions.onOutgoing(result);
+        return result;
     }
 
     // draw tabs before the vanilla suggestion popup so suggestions paint on top Polyfrost/Chatting#101 Polyfrost/Chatting#135

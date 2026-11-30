@@ -25,10 +25,14 @@ public class ChattingMixinPlugin implements IMixinConfigPlugin {
         //?}
         //? if <1.21.11
         //mixins.add("TextShadowMixin");
-        //? if = 1.8.9
-        //mixins.add("MinecraftMixin");
-        //? if > 1.8.9
+        //? if = 1.8.9 {
+        /*mixins.add("MinecraftMixin");
+        mixins.add("ScreenMixin");
+        *///?}
+        //? if > 1.8.9 {
         mixins.add("MainMixin");
+        mixins.add("ClientPacketListenerMixin");
+        //?}
         if (FabricLoader.getInstance().isModLoaded("text_tunnels")) {
             mixins.add("MessageReceiveHandlerMixin");
             mixins.add("ButtonsHandlerMixin");

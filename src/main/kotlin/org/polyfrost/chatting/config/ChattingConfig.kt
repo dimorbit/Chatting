@@ -92,6 +92,46 @@ object ChattingConfig : Config(
     )
     var underlinedLinks = false
 
+    @Switch(
+        title = "Mention Ping", category = "General",
+        description = "Play a sound when your username (or Hypixel nick) appears in chat."
+    )
+    var playSoundOnMention = false
+        get() = modEnabled && field
+
+    @Dropdown(
+        title = "Mention Sound", category = "General",
+        options = ["Experience Orb", "Level Up", "Arrow Hit", "Click", "Pling", "None"],
+        description = "Sound played for a mention. Choose None to disable the ping sound."
+    )
+    var chatPingSound = "Experience Orb"
+
+    @Text(
+        title = "Custom Sound ID", category = "General",
+        placeholder = "e.g. note.pling or minecraft:block.note_block.pling",
+        description = "Any registered sound ID, including resource-pack sounds. Overrides Mention Sound when non-empty."
+    )
+    var chatPingSoundCustom = ""
+
+    @Switch(
+        title = "Ping Exact Match", category = "General",
+        description = "Only ping when your name appears as a whole word instead of a substring."
+    )
+    var chatPingExactMatch = false
+
+    @Switch(
+        title = "Ping on Join Messages", category = "General",
+        description = "Also ping on lobby and game join lines containing your name."
+    )
+    var chatPingJoins = false
+
+    @Slider(
+        title = "Ping Volume", category = "General",
+        description = "Volume of the mention ping sound, as a percentage of the Master volume.",
+        min = 0f, max = 100f, step = 1f
+    )
+    var chatPingVolume = 25f
+
     @Include
     var chatWindowMoved = false
 
@@ -383,7 +423,7 @@ object ChattingConfig : Config(
         Platform.screen().display(ChatShortcutManagerScreen())
     }
 
-    private fun isHypixel(): Boolean {
+    fun isHypixel(): Boolean {
         val server = Minecraft.getInstance().currentServer ?: return false
         return server.ip.contains("hypixel", ignoreCase = true)
     }
@@ -429,6 +469,11 @@ object ChattingConfig : Config(
         addDependency("chatWidth", "customChatWidth")
         addDependency("focusedChatHeight", "customChatHeight")
         addDependency("unfocusedChatHeight", "customChatHeight")
+        addDependency("chatPingSound", "playSoundOnMention")
+        addDependency("chatPingSoundCustom", "playSoundOnMention")
+        addDependency("chatPingExactMatch", "playSoundOnMention")
+        addDependency("chatPingJoins", "playSoundOnMention")
+        addDependency("chatPingVolume", "playSoundOnMention")
 
         for (option in listOf("customChatWidth", "chatWidth", "customChatHeight", "focusedChatHeight", "unfocusedChatHeight")) {
             addCallback(option) { ChatDimensions.refresh() }
