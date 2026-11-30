@@ -57,13 +57,23 @@ class ChatMentionsTest {
         val t0 = 1_000L
         ChatMentions.onOutgoing("hi", t0)
 
-        // Another player's message containing the same text in either word order must not be suppressed or consume our echo.
+        // Another player's message containing the same text in either word order or delimiter format must not be suppressed.
         Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bAlex§f: hi Steve", "Steve", "", t0 + 100L))
         Assertions.assertFalse(ChatMentions.consumeEcho("<Alex> Steve hi", "Steve", "", t0 + 120L))
         Assertions.assertFalse(ChatMentions.consumeEcho("[MVP+] Alex: Steve hi", "Steve", "", t0 + 140L))
         Assertions.assertFalse(ChatMentions.consumeEcho("Alex: <Steve> hi", "Steve", "", t0 + 160L))
+        Assertions.assertFalse(ChatMentions.consumeEcho("Alex » Steve: hi", "Steve", "", t0 + 180L))
         Assertions.assertTrue(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hi", "Steve", "", t0 + 200L))
         Assertions.assertFalse(ChatMentions.consumeEcho("§7[MVP+] §bSteve§f: hi", "Steve", "", t0 + 300L))
+
+        // Channel labels and bracketed rank/guild tags do not impersonate the local player.
+        ChatMentions.onOutgoing("hi Guild", t0)
+        Assertions.assertFalse(ChatMentions.consumeEcho("Guild > Alex: hi Guild", "Guild", "", t0 + 50L))
+        Assertions.assertTrue(ChatMentions.consumeEcho("Guild > Guild: hi Guild", "Guild", "", t0 + 60L))
+
+        ChatMentions.onOutgoing("hi MVP", t0)
+        Assertions.assertFalse(ChatMentions.consumeEcho("[MVP+] Alex [GM]: hi MVP", "MVP", "", t0 + 50L))
+        Assertions.assertTrue(ChatMentions.consumeEcho("[MVP+] MVP: hi MVP", "MVP", "", t0 + 60L))
 
         // Overlapping queued payloads match the exact message body rather than a shorter prefix.
         ChatMentions.onOutgoing("hi", t0)

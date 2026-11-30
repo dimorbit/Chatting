@@ -179,23 +179,40 @@ public final class ChatMentions {
         onOutgoing(message, System.currentTimeMillis());
     }
 
+    private static final Pattern BRACKET_TAG = Pattern.compile("\\[[^\\]]*\\]");
+
     public static String[] splitChatSenderAndBody(String plain) {
         if (plain == null || plain.isEmpty()) return null;
         int colon = plain.indexOf(": ");
+        int guillemet = plain.indexOf(" » ");
         int angleOpen = plain.indexOf('<');
         int angleClose = angleOpen >= 0 ? plain.indexOf("> ", angleOpen + 1) : -1;
-        boolean anglePrefix = angleClose > angleOpen + 1 && (colon < 0 || angleOpen < colon);
-        if (anglePrefix) {
-            return new String[] {plain.substring(angleOpen + 1, angleClose), plain.substring(angleClose + 2)};
+        int anglePos = angleClose > angleOpen + 1 ? angleOpen : -1;
+
+        int earliest = Integer.MAX_VALUE;
+        int kind = 0;
+        if (anglePos >= 0 && anglePos < earliest) {
+            earliest = anglePos;
+            kind = 1;
         }
-        if (colon > 0) {
-            return new String[] {plain.substring(0, colon), plain.substring(colon + 2)};
+        if (colon > 0 && colon < earliest) {
+            earliest = colon;
+            kind = 2;
         }
-        int guillemet = plain.indexOf(" » ");
-        if (guillemet > 0) {
-            return new String[] {plain.substring(0, guillemet), plain.substring(guillemet + 3)};
+        if (guillemet > 0 && guillemet < earliest) {
+            kind = 3;
         }
-        return null;
+
+        switch (kind) {
+            case 1:
+                return new String[] {plain.substring(angleOpen + 1, angleClose), plain.substring(angleClose + 2)};
+            case 2:
+                return new String[] {plain.substring(0, colon), plain.substring(colon + 2)};
+            case 3:
+                return new String[] {plain.substring(0, guillemet), plain.substring(guillemet + 3)};
+            default:
+                return null;
+        }
     }
 
     public static boolean consumeEcho(String text, String name, String currentNick, long nowMs) {
@@ -229,8 +246,11 @@ public final class ChatMentions {
         if (whisper && (prefix.startsWith("To ") || prefix.startsWith("You whisper to "))) {
             return true;
         }
-        return mentions(prefix, name, true)
-            || (currentNick != null && !currentNick.isEmpty() && mentions(prefix, currentNick, true));
+        int channel = prefix.lastIndexOf(" > ");
+        String actor = channel >= 0 ? prefix.substring(channel + 3) : prefix;
+        actor = BRACKET_TAG.matcher(actor).replaceAll(" ").trim();
+        return mentions(actor, name, true)
+            || (currentNick != null && !currentNick.isEmpty() && mentions(actor, currentNick, true));
     }
 
     private static void pruneExpiredEchoes(long nowMs) {
