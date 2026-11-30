@@ -129,20 +129,22 @@ class ChatMentionsTest {
         Assertions.assertEquals("random.successful_hit", ChatMentions.resolveSound("Arrow Hit", "", true))
         Assertions.assertEquals("random.click", ChatMentions.resolveSound("Click", "", true))
         Assertions.assertEquals("note.pling", ChatMentions.resolveSound("Pling", "", true))
-        Assertions.assertEquals("none", ChatMentions.resolveSound("None", "", true))
 
         Assertions.assertEquals("minecraft:entity.experience_orb.pickup", ChatMentions.resolveSound("Experience Orb", "", false))
         Assertions.assertEquals("minecraft:entity.player.levelup", ChatMentions.resolveSound("Level Up", "", false))
         Assertions.assertEquals("minecraft:entity.arrow.hit_player", ChatMentions.resolveSound("Arrow Hit", "", false))
         Assertions.assertEquals("minecraft:ui.button.click", ChatMentions.resolveSound("Click", "", false))
         Assertions.assertEquals("minecraft:block.note_block.pling", ChatMentions.resolveSound("Pling", "", false))
-        Assertions.assertEquals("none", ChatMentions.resolveSound("None", "", false))
 
         // Older config values using 1.8.9 sound IDs remain supported.
         Assertions.assertEquals("random.orb", ChatMentions.resolveSound("random.orb", "", true))
         Assertions.assertEquals("minecraft:entity.experience_orb.pickup", ChatMentions.resolveSound("random.orb", "", false))
-        Assertions.assertEquals("mypack:ping", ChatMentions.resolveSound("Experience Orb", "  mypack:ping  ", true))
-        Assertions.assertEquals("none", ChatMentions.resolveSound("Experience Orb", "none", false))
+
+        // Custom sound ID applies only when Custom is selected; empty falls back to default.
+        Assertions.assertEquals("mypack:ping", ChatMentions.resolveSound("Custom", "  mypack:ping  ", true))
+        Assertions.assertEquals("random.orb", ChatMentions.resolveSound("Custom", "   ", true))
+        Assertions.assertEquals("minecraft:entity.experience_orb.pickup", ChatMentions.resolveSound("Custom", "", false))
+        Assertions.assertEquals("note.pling", ChatMentions.resolveSound("Pling", "mypack:ping", true))
 
         // Legacy sound ID splitting preserves 1-character namespaces and rejects malformed IDs.
         Assertions.assertArrayEquals(arrayOf("a", "ping"), ChatMentions.splitLegacySoundId("a:ping"))
@@ -154,35 +156,28 @@ class ChatMentionsTest {
     }
 
     @Test
-    fun `falls back to preset or default when custom sound id is unregistered`() {
+    fun `falls back to default when custom sound id is unregistered`() {
         val registeredLegacy = setOf("random.orb", "note.pling", "mypack:ping")
         val warned = mutableListOf<String>()
 
         Assertions.assertEquals(
             "mypack:ping",
-            ChatMentions.resolvePlayableSound("Pling", "mypack:ping", true, registeredLegacy::contains, warned::add),
+            ChatMentions.resolvePlayableSound("Custom", "mypack:ping", true, registeredLegacy::contains, warned::add),
         )
         Assertions.assertTrue(warned.isEmpty())
 
-        // Invalid custom ID falls back to the selected preset when registered.
+        // Unregistered custom ID warns once and falls back to the version default.
+        Assertions.assertEquals(
+            "random.orb",
+            ChatMentions.resolvePlayableSound("Custom", "bad:sound", true, registeredLegacy::contains, warned::add),
+        )
+        Assertions.assertEquals(listOf("bad:sound"), warned)
+
+        // Built-in preset ignores any leftover custom ID.
+        warned.clear()
         Assertions.assertEquals(
             "note.pling",
             ChatMentions.resolvePlayableSound("Pling", "bad:sound", true, registeredLegacy::contains, warned::add),
-        )
-        Assertions.assertEquals(listOf("bad:sound"), warned)
-
-        // Invalid custom ID with preset "None" falls back to the version default.
-        warned.clear()
-        Assertions.assertEquals(
-            "random.orb",
-            ChatMentions.resolvePlayableSound("None", "bad:sound", true, registeredLegacy::contains, warned::add),
-        )
-        Assertions.assertEquals(listOf("bad:sound"), warned)
-
-        // Explicit "none" produces no sound and no warning.
-        warned.clear()
-        Assertions.assertNull(
-            ChatMentions.resolvePlayableSound("None", "", true, registeredLegacy::contains, warned::add),
         )
         Assertions.assertTrue(warned.isEmpty())
     }

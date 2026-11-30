@@ -101,15 +101,15 @@ object ChattingConfig : Config(
 
     @Dropdown(
         title = "Mention Sound", category = "General",
-        options = ["Experience Orb", "Level Up", "Arrow Hit", "Click", "Pling", "None"],
-        description = "Sound played for a mention, or None to silence it when Custom Sound ID is empty."
+        options = ["Experience Orb", "Level Up", "Arrow Hit", "Click", "Pling", "Custom"],
+        description = "Sound played for a mention. Choose Custom to enter any sound ID."
     )
     var chatPingSound = "Experience Orb"
 
     @Text(
         title = "Custom Sound ID", category = "General",
         placeholder = "e.g. note.pling or minecraft:block.note_block.pling",
-        description = "Any registered sound ID, including resource-pack sounds. Overrides Mention Sound when non-empty; falls back to the preset or default sound if unregistered."
+        description = "Any registered sound ID, including resource-pack sounds. Falls back to Experience Orb if empty or unregistered."
     )
     var chatPingSoundCustom = ""
 
@@ -471,6 +471,7 @@ object ChattingConfig : Config(
         addDependency("unfocusedChatHeight", "customChatHeight")
         addDependency("chatPingSound", "playSoundOnMention")
         addDependency("chatPingSoundCustom", "playSoundOnMention")
+        hideIf("chatPingSoundCustom") { chatPingSound != "Custom" }
         addDependency("chatPingExactMatch", "playSoundOnMention")
         addDependency("chatPingJoins", "playSoundOnMention")
         addDependency("chatPingVolume", "playSoundOnMention")

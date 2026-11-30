@@ -286,19 +286,20 @@ public final class ChatMentions {
             case "pling":
             case "note.pling":
                 return legacy ? "note.pling" : "minecraft:block.note_block.pling";
-            case "none":
-                return "none";
             default:
                 return defaultSound(legacy);
         }
     }
 
     public static String resolveSound(String preset, String custom, boolean legacy) {
-        if (custom != null) {
-            String trimmed = custom.trim();
-            if (!trimmed.isEmpty()) {
-                return "none".equalsIgnoreCase(trimmed) ? "none" : trimmed;
+        if (preset != null && "custom".equalsIgnoreCase(preset.trim())) {
+            if (custom != null) {
+                String trimmed = custom.trim();
+                if (!trimmed.isEmpty()) {
+                    return trimmed;
+                }
             }
+            return defaultSound(legacy);
         }
         return resolvePreset(preset, legacy);
     }
@@ -311,18 +312,12 @@ public final class ChatMentions {
         Consumer<String> onInvalid
     ) {
         String candidate = resolveSound(preset, custom, legacy);
-        if ("none".equals(candidate)) return null;
         if (isRegistered.test(candidate)) return candidate;
 
         if (onInvalid != null) onInvalid.accept(candidate);
 
-        String fallback = resolvePreset(preset, legacy);
-        if (!"none".equals(fallback) && !fallback.equals(candidate) && isRegistered.test(fallback)) {
-            return fallback;
-        }
-
         String def = defaultSound(legacy);
-        if (!def.equals(candidate) && !def.equals(fallback) && isRegistered.test(def)) {
+        if (!def.equals(candidate) && isRegistered.test(def)) {
             return def;
         }
         return null;
@@ -442,7 +437,7 @@ public final class ChatMentions {
     private static void warnInvalidSound(String invalidSound) {
         if (invalidSound.equals(lastWarnedSound)) return;
         lastWarnedSound = invalidSound;
-        LOGGER.warn("[Chatting] Mention ping sound '{}' is not registered; falling back to preset/default sound.", invalidSound);
+        LOGGER.warn("[Chatting] Mention ping sound '{}' is not registered; falling back to default sound.", invalidSound);
     }
 
     private static boolean isLegacy() {
